@@ -1,0 +1,495 @@
+import { parseSubtitles, toSrt, toVtt, formatTime, parseTime, decodeText } from './srt.js';
+import { checkAll } from './checks.js';
+import { SAMPLE_CUES, sortCues, findActive, shiftCue, tickStep, parseDraft } from './cues.js';
+
+const DRAFT_KEY = 'altyazi-studyosu-taslak';
+const SAMPLE_VIDEO = './ornek.mp4';
+
+const $ = (selector) => document.querySelector(selector);
+const video = $('#video');
+const list = $('#cue-list');
+const track = $('#track');
+const playhead = $('#playhead');
+const rows = new Map(); // altyazı id -> liste satırı
+
+let cues = [];
+let nextId = 1;
+let selectedId = null;
+let activeId = null;
+let deletedCue = null;
+let objectUrl = null;
+let videoName = 'altyazi';
+let frame = 0;
+
+const withIds = (items) => sortCues(items.map((cue) => ({ ...cue, id: nextId++ })));
+const findCue = (id) => cues.find((cue) => cue.id === id);
+
+function announce(message) {
+  $('#status').textContent = message;
+}
+
+// Taslak
+
+function saveDraft() {
+  try {
+    const data = cues.map(({ start, end, text }) => ({ start, end, text }));
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(data));
+  } catch {
+    announce('Taslak bu tarayıcıda saklanamıyor. Kapatmadan önce dosyayı indir.');
+  }
+}
+
+function loadDraft() {
+  try {
+    return parseDraft(localStorage.getItem(DRAFT_KEY));
+  } catch {
+    return [];
+  }
+}
+
+// Video
+
+function hasVideo() {
+  return video.readyState > 0;
+}
+
+function timelineDuration() {
+  const lastEnd = Math.max(0, ...cues.map((cue) => cue.end));
+  if (Number.isFinite(video.duration)) return Math.max(video.duration, lastEnd);
+  return Math.max(15, lastEnd + 2);
+}
+
+function setVideo(source, name) {
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
+  objectUrl = source.startsWith('blob:') ? source : null;
+  videoName = name.replace(/\.[^.]+$/, '') || 'altyazi';
+  $('#video-error').hidden = true;
+  $('#empty-video').hidden = true;
+  $('#player').hidden = false;
+  video.src = source;
+}
+
+function seek(time) {
+  if (!hasVideo()) return;
+  video.currentTime = Math.min(Math.max(time, 0), video.duration);
+}
+
+function togglePlay() {
+  if (!hasVideo()) return;
+  if (video.paused) video.play().catch(() => announce('Video oynatılamadı.'));
+  else video.pause();
+}
+
+video.addEventListener('error', () => {
+  $('#player').hidden = true;
+  $('#empty-video').hidden = false;
+  const error = $('#video-error');
+  error.hidden = false;
+  error.textContent = video.getAttribute('src') === SAMPLE_VIDEO
+    ? 'Örnek video (ornek.mp4) açılamadı. Kendi videonu seçebilirsin.'
+    : 'Bu video açılamadı. MP4 (H.264) ya da WebM biçiminde bir dosya dene.';
+});
+
+// Ekranı güncelleme
+
+function updatePlayback() {
+  const time = video.currentTime;
+  const active = findActive(cues, time);
+  // SRT'deki <i> gibi etiketler ekranda yazı olarak görünmesin.
+  $('#overlay').textContent = active?.text.replace(/<[^>]*>/g, '') ?? '';
+  playhead.style.left = `${(time / timelineDuration()) * 100}%`;
+  $('#clock').textContent = formatTime(time);
+
+  const id = active?.id ?? null;
+  if (id === activeId) return;
+  activeId = id;
+  markRows();
+  // Kullanıcı listede yazarken liste kaymasın.
+  if (id !== null && !list.contains(document.activeElement)) {
+    const row = rows.get(id);
+    // Sayfayı değil yalnız listeyi kaydır.
+    const top = row.offsetTop - list.offsetTop;
+    if (top < list.scrollTop || top + row.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top;
+    }
+  }
+}
+
+function markRows() {
+  for (const [id, row] of rows) {
+    row.classList.toggle('active', id === activeId);
+    row.classList.toggle('selected', id === selectedId);
+  }
+  for (const block of track.querySelectorAll('.block')) {
+    block.classList.toggle('selected', Number(block.dataset.id) === selectedId);
+  }
+}
+
+function updateWarnings() {
+  const all = checkAll(cues);
+  cues.forEach((cue, index) => {
+    const items = all[index].map((message) => {
+      const item = document.createElement('li');
+      item.textContent = message;
+      return item;
+    });
+    rows.get(cue.id).querySelector('.warnings').replaceChildren(...items);
+  });
+}
+
+function createRow(id) {
+  const row = $('#cue-template').content.firstElementChild.cloneNode(true);
+  row.dataset.id = id;
+  return row;
+}
+
+// Var olan satırlar yeniden kullanılır; böylece odak ve imleç kaybolmaz.
+function renderList() {
+  const focused = document.activeElement;
+
+  for (const [id, row] of rows) {
+    if (!findCue(id)) {
+      row.remove();
+      rows.delete(id);
+    }
+  }
+
+  cues.forEach((cue, index) => {
+    if (!rows.has(cue.id)) rows.set(cue.id, createRow(cue.id));
+    const row = rows.get(cue.id);
+    if (list.children[index] !== row) list.insertBefore(row, list.children[index] ?? null);
+    row.setAttribute('aria-label', `Altyazı ${index + 1}`);
+    row.querySelector('.number').textContent = index + 1;
+    row.querySelector('.start').value = formatTime(cue.start);
+    row.querySelector('.end').value = formatTime(cue.end);
+    const text = row.querySelector('.text');
+    if (text.value !== cue.text) text.value = cue.text;
+  });
+
+  if (focused !== document.activeElement && list.contains(focused)) focused.focus();
+  updateWarnings();
+}
+
+function positionBlock(block, cue, duration) {
+  block.style.left = `${(cue.start / duration) * 100}%`;
+  block.style.width = `${(Math.max(cue.end - cue.start, 0) / duration) * 100}%`;
+}
+
+function renderTimeline() {
+  const duration = timelineDuration();
+
+  const step = tickStep(duration);
+  const ticks = [];
+  for (let time = 0; time < duration; time += step) {
+    const tick = document.createElement('span');
+    tick.style.left = `${(time / duration) * 100}%`;
+    tick.textContent = formatTime(time).slice(time >= 3600 ? 0 : 3, 8);
+    ticks.push(tick);
+  }
+  $('#ticks').replaceChildren(...ticks);
+
+  const blocks = cues.map((cue) => {
+    const block = document.createElement('button');
+    block.type = 'button';
+    block.className = 'block';
+    block.dataset.id = cue.id;
+    block.textContent = cue.text;
+    block.setAttribute('aria-label', `${formatTime(cue.start)} altyazısı: ${cue.text || 'boş'}`);
+    positionBlock(block, cue, duration);
+    return block;
+  });
+  $('#blocks').replaceChildren(...blocks);
+}
+
+function render() {
+  renderList();
+  renderTimeline();
+  const empty = cues.length === 0;
+  $('#empty-list').hidden = !empty;
+  $('#download-srt').disabled = empty;
+  $('#download-vtt').disabled = empty;
+  updatePlayback();
+  markRows();
+}
+
+function commit() {
+  cues = sortCues(cues);
+  render();
+  saveDraft();
+}
+
+// Düzenleme
+
+function select(id) {
+  selectedId = id;
+  markRows();
+}
+
+function addCue() {
+  const start = Math.round(video.currentTime * 1000) / 1000;
+  let end = start + 2;
+  if (hasVideo() && video.duration > start) end = Math.min(end, video.duration);
+  const cue = { id: nextId++, start, end, text: '' };
+  cues.push(cue);
+  selectedId = cue.id;
+  commit();
+  rows.get(cue.id).querySelector('.text').focus();
+}
+
+// edge: 'start' ya da 'end'
+function setToNow(edge, id = selectedId ?? activeId) {
+  const cue = findCue(id);
+  if (!cue) {
+    announce('Önce listeden bir altyazı seç.');
+    return;
+  }
+  cue[edge] = Math.round(video.currentTime * 1000) / 1000;
+  selectedId = id;
+  commit();
+}
+
+function deleteCue(id) {
+  deletedCue = findCue(id);
+  cues = cues.filter((cue) => cue !== deletedCue);
+  if (selectedId === id) selectedId = null;
+  commit();
+  $('#undo').hidden = false;
+  $('#undo').focus();
+  announce('Altyazı silindi.');
+}
+
+function undoDelete() {
+  if (!deletedCue) return;
+  cues.push(deletedCue);
+  selectedId = deletedCue.id;
+  deletedCue = null;
+  $('#undo').hidden = true;
+  commit();
+  announce('Altyazı geri alındı.');
+}
+
+// Var olan liste sorulmadan silinmesin.
+function replaceCues(items) {
+  if (cues.length > 0 && !confirm('Listedeki altyazıların yerine yenileri gelecek. Devam edilsin mi?')) {
+    return false;
+  }
+  cues = withIds(items);
+  selectedId = null;
+  deletedCue = null;
+  $('#undo').hidden = true;
+  list.scrollTop = 0;
+  commit();
+  return true;
+}
+
+// Dosyalar
+
+async function openFile(file) {
+  if (!file) return;
+  if (/\.(srt|vtt)$/i.test(file.name)) {
+    const items = parseSubtitles(decodeText(await file.arrayBuffer()));
+    if (items.length === 0) {
+      announce('Bu dosyada altyazı bulunamadı. SRT ya da VTT dosyası seç.');
+    } else if (replaceCues(items)) {
+      announce(`${items.length} altyazı içe aktarıldı.`);
+    }
+  } else if (file.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|ogv)$/i.test(file.name)) {
+    setVideo(URL.createObjectURL(file), file.name);
+    announce(`${file.name} açıldı.`);
+  } else {
+    announce('Bu dosya türü desteklenmiyor. Video, SRT ya da VTT seç.');
+  }
+}
+
+function download(content, extension) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${videoName}.${extension}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Olaylar: düğmeler ve dosyalar
+
+for (const button of document.querySelectorAll('[data-open]')) {
+  button.addEventListener('click', () => $(button.dataset.open).click());
+}
+
+for (const input of [$('#video-input'), $('#subtitle-input')]) {
+  input.addEventListener('change', () => {
+    openFile(input.files[0]);
+    input.value = ''; // aynı dosya tekrar seçilebilsin
+  });
+}
+
+document.addEventListener('dragover', (event) => event.preventDefault());
+document.addEventListener('drop', (event) => {
+  event.preventDefault();
+  for (const file of event.dataTransfer.files) openFile(file);
+});
+
+$('#sample').addEventListener('click', () => {
+  setVideo(SAMPLE_VIDEO, 'ornek');
+  replaceCues(SAMPLE_CUES);
+});
+$('#add').addEventListener('click', addCue);
+$('#undo').addEventListener('click', undoDelete);
+$('#download-srt').addEventListener('click', () => download(toSrt(cues), 'srt'));
+$('#download-vtt').addEventListener('click', () => download(toVtt(cues), 'vtt'));
+
+// Olaylar: altyazı listesi
+
+list.addEventListener('click', (event) => {
+  const row = event.target.closest('.cue');
+  if (!row) return;
+  const id = Number(row.dataset.id);
+  const action = event.target.closest('button')?.dataset.action;
+
+  if (action === 'delete') deleteCue(id);
+  else if (action === 'start' || action === 'end') setToNow(action, id);
+  else {
+    select(id);
+    seek(findCue(id).start);
+  }
+});
+
+list.addEventListener('focusin', (event) => {
+  const row = event.target.closest('.cue');
+  if (row) select(Number(row.dataset.id));
+});
+
+list.addEventListener('input', (event) => {
+  if (!event.target.matches('.text')) return;
+  const cue = findCue(Number(event.target.closest('.cue').dataset.id));
+  cue.text = event.target.value;
+  updateWarnings();
+  renderTimeline();
+  updatePlayback();
+  markRows();
+  saveDraft();
+});
+
+list.addEventListener('change', (event) => {
+  const input = event.target;
+  if (!input.matches('.start, .end')) return;
+  const cue = findCue(Number(input.closest('.cue').dataset.id));
+  const edge = input.matches('.start') ? 'start' : 'end';
+  const time = parseTime(input.value);
+  if (time === null) {
+    input.value = formatTime(cue[edge]);
+    announce('Zaman anlaşılamadı. Örnek biçim: 00:01:05,500');
+    return;
+  }
+  cue[edge] = time;
+  // Sıralama, odak sonraki alana geçtikten sonra yapılsın.
+  setTimeout(commit);
+});
+
+// Olaylar: zaman çizelgesi
+
+track.addEventListener('click', (event) => {
+  if (event.target.closest('.block')) return;
+  const box = track.getBoundingClientRect();
+  seek(((event.clientX - box.left) / box.width) * timelineDuration());
+});
+
+track.addEventListener('pointerdown', (event) => {
+  const block = event.target.closest('.block');
+  if (!block || event.button !== 0) return;
+  const original = findCue(Number(block.dataset.id));
+  const duration = timelineDuration();
+  const width = track.getBoundingClientRect().width;
+  let moved = original;
+  let dragging = false;
+
+  const move = (moveEvent) => {
+    const distance = moveEvent.clientX - event.clientX;
+    // Birkaç piksellik titreme sürükleme sayılmaz.
+    if (!dragging && Math.abs(distance) < 4) return;
+    dragging = true;
+    moved = shiftCue(original, (distance / width) * duration, duration);
+    positionBlock(block, moved, duration);
+  };
+
+  const finish = (endEvent) => {
+    block.removeEventListener('pointermove', move);
+    block.removeEventListener('pointerup', finish);
+    block.removeEventListener('pointercancel', finish);
+    selectedId = original.id;
+    if (endEvent.type === 'pointercancel') {
+      renderTimeline();
+      markRows();
+    } else if (dragging) {
+      Object.assign(original, { start: moved.start, end: moved.end });
+      commit();
+      seek(original.start);
+    } else {
+      markRows();
+      seek(original.start);
+    }
+  };
+
+  block.setPointerCapture(event.pointerId);
+  block.addEventListener('pointermove', move);
+  block.addEventListener('pointerup', finish);
+  block.addEventListener('pointercancel', finish);
+});
+
+// Klavyeyle basılan blok (fare tıklaması yukarıda ele alınıyor).
+track.addEventListener('click', (event) => {
+  const block = event.target.closest('.block');
+  if (!block || event.detail !== 0) return;
+  const cue = findCue(Number(block.dataset.id));
+  select(cue.id);
+  seek(cue.start);
+});
+
+// Olaylar: oynatma
+
+function followPlayback() {
+  updatePlayback();
+  if (!video.paused) frame = requestAnimationFrame(followPlayback);
+}
+
+video.addEventListener('play', () => {
+  cancelAnimationFrame(frame);
+  followPlayback();
+});
+for (const name of ['pause', 'seeked', 'timeupdate']) video.addEventListener(name, updatePlayback);
+video.addEventListener('loadedmetadata', () => {
+  renderTimeline();
+  markRows();
+  updatePlayback();
+});
+
+// Olaylar: kısayollar. Videonun kendi tuş davranışından önce yakalanır (capture).
+
+const shortcuts = {
+  ' ': togglePlay,
+  n: addCue,
+  i: () => setToNow('start'),
+  ı: () => setToNow('start'), // Türkçe klavyede noktasız ı
+  İ: () => setToNow('start'),
+  o: () => setToNow('end'),
+  ArrowLeft: () => seek(video.currentTime - 1),
+  ArrowRight: () => seek(video.currentTime + 1),
+};
+
+document.addEventListener('keydown', (event) => {
+  const typing = event.target.matches('input, textarea');
+  if (typing && event.key === 'Escape') event.target.blur();
+  if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+  // Odaktaki düğmede boşluk, düğmeye basmalı.
+  if (event.key === ' ' && event.target.matches('button')) return;
+
+  const key = event.key.length === 1 && event.key !== 'İ' ? event.key.toLowerCase() : event.key;
+  const action = shortcuts[key];
+  if (!action) return;
+  event.preventDefault();
+  event.stopPropagation();
+  action();
+}, true);
+
+cues = withIds(loadDraft());
+render();

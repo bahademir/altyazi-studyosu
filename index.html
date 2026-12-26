@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Altyazı Stüdyosu</title>
+  <meta name="description" content="Tarayıcıda videoya altyazı yaz, SRT ya da VTT olarak indir.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap&subset=latin-ext">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="src/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Altyazı Stüdyosu</h1>
+    <div class="actions">
+      <button type="button" data-open="#video-input">Video aç</button>
+      <button type="button" data-open="#subtitle-input">SRT / VTT içe aktar</button>
+      <button type="button" id="download-srt">SRT indir</button>
+      <button type="button" id="download-vtt">VTT indir</button>
+    </div>
+    <input type="file" id="video-input" accept="video/*" hidden>
+    <input type="file" id="subtitle-input" accept=".srt,.vtt" hidden>
+  </header>
+
+  <main>
+    <section class="stage" aria-label="Video">
+      <div id="empty-video" class="empty">
+        <p>Bir video seç ya da buraya sürükle. Videon bilgisayarından dışarı çıkmaz.</p>
+        <p id="video-error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="button" class="primary" id="sample">Örnekle dene</button>
+          <button type="button" data-open="#video-input">Video seç</button>
+        </div>
+      </div>
+      <div id="player" hidden>
+        <video id="video" controls controlslist="nofullscreen" playsinline preload="metadata"></video>
+        <div id="overlay"></div>
+      </div>
+      <details class="shortcuts">
+        <summary>Kısayollar</summary>
+        <dl>
+          <div><dt><kbd>Boşluk</kbd></dt><dd>oynat / durdur</dd></div>
+          <div><dt><kbd>N</kbd></dt><dd>yeni altyazı</dd></div>
+          <div><dt><kbd>I</kbd></dt><dd>seçili altyazının başlangıcı</dd></div>
+          <div><dt><kbd>O</kbd></dt><dd>seçili altyazının bitişi</dd></div>
+          <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>1 saniye geri / ileri</dd></div>
+          <div><dt><kbd>Esc</kbd></dt><dd>yazı alanından çık</dd></div>
+        </dl>
+      </details>
+    </section>
+
+    <section class="panel" aria-labelledby="list-title">
+      <div class="panel-head">
+        <h2 id="list-title">Altyazılar</h2>
+        <button type="button" id="undo" hidden>Silmeyi geri al</button>
+        <button type="button" class="primary" id="add">Altyazı ekle</button>
+      </div>
+      <p id="status" role="status"></p>
+      <p id="empty-list" class="empty-list">Henüz altyazı yok. Videoyu istediğin ana getirip "Altyazı ekle" düğmesine bas, bir SRT / VTT dosyası içe aktar ya da "Örnekle dene" ile başla.</p>
+      <ol id="cue-list"></ol>
+      <p class="note">Altyazı taslağı bu tarayıcıda saklanır, video saklanmaz. Sayfayı yenilersen videoyu tekrar seç.</p>
+    </section>
+  </main>
+
+  <footer class="timeline" aria-label="Zaman çizelgesi">
+    <div class="timeline-head">
+      <span>Zaman çizelgesi</span>
+      <output id="clock">00:00:00,000</output>
+    </div>
+    <div id="track">
+      <div id="ticks" aria-hidden="true"></div>
+      <div id="blocks"></div>
+      <div id="playhead" aria-hidden="true"></div>
+    </div>
+  </footer>
+
+  <template id="cue-template">
+    <li class="cue">
+      <div class="times">
+        <span class="number"></span>
+        <label>Başlangıç <input class="start" inputmode="decimal" autocomplete="off"></label>
+        <label>Bitiş <input class="end" inputmode="decimal" autocomplete="off"></label>
+      </div>
+      <label>Metin <textarea class="text" rows="2"></textarea></label>
+      <ul class="warnings"></ul>
+      <div class="actions">
+        <button type="button" data-action="go">Git</button>
+        <button type="button" data-action="start">Başlangıç: şu an</button>
+        <button type="button" data-action="end">Bitiş: şu an</button>
+        <button type="button" data-action="delete">Sil</button>
+      </div>
+    </li>
+  </template>
+</body>
+</html>
