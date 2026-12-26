@@ -37,7 +37,7 @@
       </div>
       <div id="player" hidden>
         <video id="video" controls controlslist="nofullscreen" playsinline preload="metadata"></video>
-        <div id="overlay"></div>
+        <div id="overlay" dir="auto"></div>
       </div>
       <details class="shortcuts">
         <summary>Kısayollar</summary>
@@ -56,7 +56,44 @@
       <div class="panel-head">
         <h2 id="list-title">Altyazılar</h2>
         <button type="button" id="undo" hidden>Silmeyi geri al</button>
+        <button type="button" id="toggle-text" hidden></button>
         <button type="button" class="primary" id="add">Altyazı ekle</button>
+      </div>
+      <details id="ai" class="ai" open>
+        <summary>Otomatik altyazı</summary>
+        <div class="ai-body">
+          <div class="ai-langs">
+            <label>Konuşma dili
+              <select id="speech-lang">
+                <option value="tr">Türkçe</option>
+                <option value="en">İngilizce</option>
+              </select>
+            </label>
+            <label>Altyazı dili
+              <select id="target-lang">
+                <option value="same">Konuşmayla aynı</option>
+                <option value="tr">Türkçe</option>
+                <option value="en">İngilizce</option>
+                <option value="de">Almanca</option>
+                <option value="fr">Fransızca</option>
+                <option value="es">İspanyolca</option>
+                <option value="ru">Rusça</option>
+                <option value="ar">Arapça</option>
+              </select>
+            </label>
+          </div>
+          <div class="actions">
+            <button type="button" class="primary" id="generate" disabled>Otomatik altyazı oluştur</button>
+            <button type="button" id="translate" disabled>Altyazıyı çevir</button>
+          </div>
+          <p id="ai-reason"></p>
+          <p>Otomatik metinde hata olabilir; müzik ya da gürültüde olmayan sözler çıkabilir. İndirmeden önce oku.</p>
+        </div>
+      </details>
+      <div id="ai-progress" class="ai-progress" hidden>
+        <p id="ai-step"></p>
+        <progress id="ai-bar" aria-label="Otomatik altyazı ilerlemesi"></progress>
+        <button type="button" id="ai-stop">Durdur</button>
       </div>
       <p id="status" role="status"></p>
       <p id="empty-list" class="empty-list">Henüz altyazı yok. Videoyu istediğin ana getirip "Altyazı ekle" düğmesine bas, bir SRT / VTT dosyası içe aktar ya da "Örnekle dene" ile başla.</p>
@@ -77,6 +114,19 @@
     </div>
   </footer>
 
+  <dialog id="consent" aria-labelledby="consent-title">
+    <form method="dialog">
+      <h2 id="consent-title">Model indirilecek</h2>
+      <ul id="consent-models"></ul>
+      <p id="consent-total"></p>
+      <p>Bir kez iner, tarayıcıda saklanır. Videon bilgisayarından çıkmaz.</p>
+      <div class="actions">
+        <button class="primary" value="ok">İndir ve başla</button>
+        <button value="cancel">Vazgeç</button>
+      </div>
+    </form>
+  </dialog>
+
   <template id="cue-template">
     <li class="cue">
       <div class="times">
@@ -84,7 +134,7 @@
         <label>Başlangıç <input class="start" inputmode="decimal" autocomplete="off"></label>
         <label>Bitiş <input class="end" inputmode="decimal" autocomplete="off"></label>
       </div>
-      <label>Metin <textarea class="text" rows="2"></textarea></label>
+      <label>Metin <textarea class="text" rows="2" dir="auto"></textarea></label>
       <ul class="warnings"></ul>
       <div class="actions">
         <button type="button" data-action="go">Git</button>

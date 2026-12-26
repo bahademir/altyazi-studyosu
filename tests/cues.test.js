@@ -35,3 +35,11 @@ test('örnek veride yalnız hızlı okunan satır uyarı verir', () => {
   assert.deepEqual(result.map((warnings) => warnings.length), [0, 0, 1, 0, 0]);
   assert.match(result[2][0], /hızlı/);
 });
+
+test('taslakta çeviri alanları saklanır, eski biçim de okunur', () => {
+  const old = [{ start: 1, end: 2, text: 'a' }];
+  assert.deepEqual(parseDraft(JSON.stringify(old)), old);
+  const translated = [{ start: 1, end: 2, text: 'b', original: 'a', lang: 'en', otherLang: 'tr' }];
+  assert.deepEqual(parseDraft(JSON.stringify(translated)), translated);
+  assert.deepEqual(parseDraft('[{"start":1,"end":2,"text":"a","original":5}]'), old);
+});

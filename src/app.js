@@ -1,6 +1,7 @@
 import { parseSubtitles, toSrt, toVtt, formatTime, parseTime, decodeText } from './srt.js';
 import { checkAll } from './checks.js';
 import { SAMPLE_CUES, sortCues, findActive, shiftCue, tickStep, parseDraft } from './cues.js';
+import { createAiPanel } from './ai-panel.js';
 
 const DRAFT_KEY = 'altyazi-studyosu-taslak';
 const SAMPLE_VIDEO = './ornek.mp4';
@@ -19,6 +20,7 @@ let activeId = null;
 let deletedCue = null;
 let objectUrl = null;
 let videoName = 'altyazi';
+let videoSource = null; // File ya da örnek videonun adresi; sesini okumak için
 let frame = 0;
 
 const withIds = (items) => sortCues(items.map((cue) => ({ ...cue, id: nextId++ })));
@@ -32,7 +34,7 @@ function announce(message) {
 
 function saveDraft() {
   try {
-    const data = cues.map(({ start, end, text }) => ({ start, end, text }));
+    const data = cues.map(({ id, ...cue }) => cue);
     localStorage.setItem(DRAFT_KEY, JSON.stringify(data));
   } catch {
     announce('Taslak bu tarayıcıda saklanamıyor. Kapatmadan önce dosyayı indir.');
@@ -59,14 +61,17 @@ function timelineDuration() {
   return Math.max(15, lastEnd + 2);
 }
 
+// source: File ya da adres.
 function setVideo(source, name) {
+  ai.cancel('generate'); // eski videonun altyazısı yeni videoya gelmesin
   if (objectUrl) URL.revokeObjectURL(objectUrl);
-  objectUrl = source.startsWith('blob:') ? source : null;
+  videoSource = source;
+  objectUrl = source instanceof Blob ? URL.createObjectURL(source) : null;
   videoName = name.replace(/\.[^.]+$/, '') || 'altyazi';
   $('#video-error').hidden = true;
   $('#empty-video').hidden = true;
   $('#player').hidden = false;
-  video.src = source;
+  video.src = objectUrl ?? source;
 }
 
 function seek(time) {
@@ -83,6 +88,7 @@ function togglePlay() {
 video.addEventListener('error', () => {
   $('#player').hidden = true;
   $('#empty-video').hidden = false;
+  ai.update();
   const error = $('#video-error');
   error.hidden = false;
   error.textContent = video.getAttribute('src') === SAMPLE_VIDEO
@@ -208,6 +214,7 @@ function render() {
   $('#empty-list').hidden = !empty;
   $('#download-srt').disabled = empty;
   $('#download-vtt').disabled = empty;
+  ai.update();
   updatePlayback();
   markRows();
 }
@@ -269,17 +276,24 @@ function undoDelete() {
 }
 
 // Var olan liste sorulmadan silinmesin.
+function confirmReplace() {
+  return cues.length === 0 || confirm('Listedeki altyazıların yerine yenileri gelecek. Devam edilsin mi?');
+}
+
 function replaceCues(items) {
-  if (cues.length > 0 && !confirm('Listedeki altyazıların yerine yenileri gelecek. Devam edilsin mi?')) {
-    return false;
-  }
+  if (!confirmReplace()) return false;
+  ai.cancel();
+  loadCues(items);
+  return true;
+}
+
+function loadCues(items) {
   cues = withIds(items);
   selectedId = null;
   deletedCue = null;
   $('#undo').hidden = true;
   list.scrollTop = 0;
   commit();
-  return true;
 }
 
 // Dosyalar
@@ -294,7 +308,7 @@ async function openFile(file) {
       announce(`${items.length} altyazı içe aktarıldı.`);
     }
   } else if (file.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|ogv)$/i.test(file.name)) {
-    setVideo(URL.createObjectURL(file), file.name);
+    setVideo(file, file.name);
     announce(`${file.name} açıldı.`);
   } else {
     announce('Bu dosya türü desteklenmiyor. Video, SRT ya da VTT seç.');
@@ -305,7 +319,9 @@ function download(content, extension) {
   const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${videoName}.${extension}`;
+  // Dil biliniyorsa dosya adına eklenir: video.en.srt
+  const lang = (cues.find((cue) => cue.original !== undefined) ?? cues.find((cue) => cue.lang))?.lang;
+  link.download = [videoName, lang, extension].filter(Boolean).join('.');
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -368,6 +384,7 @@ list.addEventListener('input', (event) => {
   updatePlayback();
   markRows();
   saveDraft();
+  ai.update();
 });
 
 list.addEventListener('change', (event) => {
@@ -461,7 +478,9 @@ video.addEventListener('loadedmetadata', () => {
   renderTimeline();
   markRows();
   updatePlayback();
+  ai.update();
 });
+video.addEventListener('emptied', () => ai.update());
 
 // Olaylar: kısayollar. Videonun kendi tuş davranışından önce yakalanır (capture).
 
@@ -477,11 +496,12 @@ const shortcuts = {
 };
 
 document.addEventListener('keydown', (event) => {
-  const typing = event.target.matches('input, textarea');
+  if ($('#consent').open) return;
+  const typing = event.target.matches('input, textarea, select');
   if (typing && event.key === 'Escape') event.target.blur();
   if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
   // Odaktaki düğmede boşluk, düğmeye basmalı.
-  if (event.key === ' ' && event.target.matches('button')) return;
+  if (event.key === ' ' && event.target.matches('button, summary')) return;
 
   const key = event.key.length === 1 && event.key !== 'İ' ? event.key.toLowerCase() : event.key;
   const action = shortcuts[key];
@@ -490,6 +510,20 @@ document.addEventListener('keydown', (event) => {
   event.stopPropagation();
   action();
 }, true);
+
+const ai = createAiPanel({
+  getCues: () => cues,
+  getSource: () => videoSource,
+  hasVideo,
+  confirmReplace,
+  loadCues,
+  appendCues: (items) => {
+    cues.push(...items.map((cue) => ({ ...cue, id: nextId++ })));
+    commit();
+  },
+  commit,
+  announce,
+});
 
 cues = withIds(loadDraft());
 render();

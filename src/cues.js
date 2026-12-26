@@ -38,7 +38,14 @@ export function parseDraft(raw) {
     return data
       .filter((cue) => Number.isFinite(cue?.start) && Number.isFinite(cue?.end)
         && typeof cue.text === 'string')
-      .map(({ start, end, text }) => ({ start, end, text }));
+      .map((cue) => {
+        const result = { start: cue.start, end: cue.end, text: cue.text };
+        // Çeviri alanları eski taslaklarda yoktur.
+        for (const key of ['original', 'translated', 'lang', 'otherLang']) {
+          if (typeof cue[key] === 'string') result[key] = cue[key];
+        }
+        return result;
+      });
   } catch {
     return [];
   }
