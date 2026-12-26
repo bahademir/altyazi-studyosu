@@ -19,6 +19,7 @@ Tarayıcıda videoya altyazı yazıp SRT, VTT ya da After Effects betiği olarak
 - Otomatik altyazı: videodaki Türkçe ya da İngilizce konuşmayı yazıya döker
 - Çeviri: Türkçe, İngilizce, Almanca, Fransızca, İspanyolca, Rusça, Arapça; özgün metin saklanır, iki görünüm arasında geçilir
 - Altyazı taslağı tarayıcıda otomatik saklanır (video saklanmaz)
+- "Yeni video": videoyu, listeyi ve süren otomatik işi temizleyip başlangıç ekranına döner; son hali indirilmemiş altyazı varsa önce sorar
 - Kısayollar: Boşluk, N, I, O, sol ve sağ ok
 
 ## Kurgu programına aktarma

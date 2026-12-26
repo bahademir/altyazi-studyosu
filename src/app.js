@@ -20,6 +20,7 @@ let nextId = 1;
 let selectedId = null;
 let activeId = null;
 let undoState = null; // silme ya da bölme öncesi liste
+let downloaded = false; // liste son değişiklikten sonra indirildi mi
 let objectUrl = null;
 let videoName = 'altyazi';
 let videoSource = null; // File ya da örnek videonun adresi; sesini okumak için
@@ -76,6 +77,21 @@ function setVideo(source, name) {
   $('#empty-video').hidden = true;
   $('#player').hidden = false;
   video.src = objectUrl ?? source;
+  updateNewVideo();
+}
+
+function clearVideo() {
+  video.pause();
+  video.removeAttribute('src');
+  video.load(); // adres kalkınca oynatıcıyı boşaltır
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
+  objectUrl = null;
+  videoSource = null;
+  videoName = 'altyazi';
+  $('#player').hidden = true;
+  $('#player').classList.remove('tall');
+  $('#video-error').hidden = true;
+  $('#empty-video').hidden = false;
 }
 
 function seek(time) {
@@ -244,9 +260,14 @@ function render() {
   $('#download-srt').disabled = empty;
   $('#download-vtt').disabled = empty;
   $('#download-ae').disabled = empty;
+  updateNewVideo();
   ai.update();
   updatePlayback();
   markRows();
+}
+
+function updateNewVideo() {
+  $('#new-video').disabled = !videoSource && cues.length === 0;
 }
 
 function updateFit() {
@@ -279,6 +300,7 @@ function replaceItems(items, replacements) {
 
 function commit() {
   dropUndo();
+  downloaded = false;
   cues = sortCues(cues);
   render();
   saveDraft();
@@ -357,6 +379,18 @@ function loadCues(items) {
   commit();
 }
 
+// Videoyu ve listeyi kaldırıp başlangıç ekranına döner. Dil seçimleri kalır.
+function newVideo() {
+  if (cues.length > 0 && !downloaded
+      && !confirm('Bu altyazıları son haliyle indirmedin, silinecekler. Yeni videoya geçilsin mi?')) return;
+  ai.cancel();
+  clearVideo();
+  $('#format').value = 'wide';
+  loadCues([]);
+  announce('Ekran sıfırlandı. Yeni videonu seç.');
+  $('#empty-video [data-open]').focus();
+}
+
 // Dosyalar
 
 async function openFile(file) {
@@ -384,6 +418,7 @@ function download(content, extension) {
   const lang = (cues.find((cue) => cue.original !== undefined) ?? cues.find((cue) => cue.lang))?.lang;
   link.download = [videoName, lang, extension].filter(Boolean).join('.');
   link.click();
+  downloaded = true;
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
@@ -412,6 +447,7 @@ $('#sample').addEventListener('click', () => {
 });
 $('#add').addEventListener('click', addCue);
 $('#undo').addEventListener('click', undo);
+$('#new-video').addEventListener('click', newVideo);
 $('#fit').addEventListener('click', fitToFormat);
 $('#download-srt').addEventListener('click', () => download(toSrt(cues), 'srt'));
 $('#download-vtt').addEventListener('click', () => download(toVtt(cues), 'vtt'));
@@ -453,6 +489,7 @@ list.addEventListener('input', (event) => {
   const cue = findCue(Number(event.target.closest('.cue').dataset.id));
   cue.text = event.target.value;
   dropUndo();
+  downloaded = false;
   updateWarnings();
   renderTimeline();
   updatePlayback();

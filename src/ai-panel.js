@@ -156,6 +156,7 @@ export function createAiPanel(app) {
 
   // Worker'ı kapatmak süren indirmeyi ve modeli de durdurur; gelen altyazılar kalır.
   function stopWorker() {
+    if (worker) worker.onmessage = null; // yoldaki mesaj sıfırlanan listeye altyazı eklemesin
     worker?.terminate();
     worker = null;
   }
