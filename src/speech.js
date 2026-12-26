@@ -1,14 +1,13 @@
 // Konuşma tanımanın arayüzden bağımsız kısmı: sesi bölme ve kelimeleri altyazıya toplama.
 
-import { MAX_CPS, MAX_LINE_LENGTH } from './checks.js';
+import { MAX_CPS } from './checks.js';
+import { FORMATS, splitWords } from './formats.js';
 
 const WHISPER = 'onnx-community/whisper-small_timestamped';
 const MAX_PART = 28; // saniye; Whisper bir seferde en çok 30 saniye dinler
 const SEARCH = 8; // kesim yeri parçanın son 8 saniyesinde aranır
 const FRAME = 0.2;
 const SILENCE = 0.005; // RMS; bunun altı sessizlik sayılır
-const MAX_DURATION = 6;
-const MIN_DURATION = 1;
 const MAX_GAP = 0.7;
 
 export const SENTENCE_END = /[.?!…؟]["'”’)\]]*$/;
@@ -65,9 +64,9 @@ export function splitAtSilence(samples, sampleRate) {
   return parts;
 }
 
-// 42 karakterden uzun metni, uzun satırı en kısa yapan boşluktan ikiye böler.
-export function splitLines(text) {
-  if (text.length <= MAX_LINE_LENGTH) return text;
+// Satır sınırından uzun metni, uzun satırı en kısa yapan boşluktan ikiye böler.
+export function splitLines(text, format = FORMATS.wide) {
+  if (text.length <= format.maxLine) return text;
   let best = text;
   let longest = text.length;
   for (let i = text.indexOf(' '); i !== -1; i = text.indexOf(' ', i + 1)) {
@@ -80,34 +79,47 @@ export function splitLines(text) {
   return best;
 }
 
-const fitsTwoLines = (text) => splitLines(text).split('\n').every((line) => line.length <= MAX_LINE_LENGTH);
+export const fitsLines = (text, format) =>
+  splitLines(text, format).split('\n').every((line) => line.length <= format.maxLine);
 
 const round = (time) => Math.round(time * 1000) / 1000;
 
-// words: [{ text, timestamp: [başlangıç, bitiş] }]. limit: altyazıların geçemeyeceği saniye.
-export function wordsToCues(words, limit = Infinity) {
-  const cues = [];
-  let cue = null;
-  let previousEnd = 0;
-
+// Kelimeleri cümle sonundan ve uzun sessizlikten ayırır.
+function wordsToSentences(words, limit) {
+  const sentences = [];
+  let previous = null;
   words.forEach((word, index) => {
-    const text = word.text.trim();
-    if (!text) return;
     // Model bazen bitiş (ya da başlangıç) zamanı vermez.
-    const start = Math.min(word.timestamp[0] ?? previousEnd, limit);
+    const start = Math.min(word.timestamp[0] ?? previous?.end ?? 0, limit);
     const nextStart = words[index + 1]?.timestamp[0] ?? start + 0.5;
     const end = Math.min(Math.max(word.timestamp[1] ?? nextStart, start), limit);
 
-    const joined = cue ? `${cue.text} ${text}` : text;
-    if (!cue || SENTENCE_END.test(cue.text) || start - previousEnd > MAX_GAP
-        || end - cue.start > MAX_DURATION || !fitsTwoLines(joined)) {
-      cue = { start, end, text };
-      cues.push(cue);
-    } else {
-      Object.assign(cue, { end, text: joined });
+    for (const text of word.text.split(/\s+/).filter(Boolean)) {
+      if (!previous || SENTENCE_END.test(previous.text) || start - previous.end > MAX_GAP) sentences.push([]);
+      previous = { text, start, end };
+      sentences.at(-1).push(previous);
     }
-    previousEnd = end;
   });
+  return sentences;
+}
+
+// Cümleyi dengeli parçalara böler; sonda tek kelimelik altyazı kalmaz.
+function sentenceToCues(sentence, format) {
+  const toCues = (texts) => {
+    let used = 0;
+    return texts.map((text) => {
+      const first = sentence[used];
+      used += text.split(' ').length;
+      return { start: first.start, end: sentence[used - 1].end, text };
+    });
+  };
+  const durations = (texts) => toCues(texts).map((cue) => cue.end - cue.start);
+  return toCues(splitWords(sentence.map((word) => word.text), durations, format));
+}
+
+// words: [{ text, timestamp: [başlangıç, bitiş] }]. limit: altyazıların geçemeyeceği saniye.
+export function wordsToCues(words, limit = Infinity, format = FORMATS.wide) {
+  const cues = wordsToSentences(words, limit).flatMap((sentence) => sentenceToCues(sentence, format));
 
   cues.forEach((item, index) => {
     // Aynı zaman damgası verilen altyazılar üst üste binmesin.
@@ -115,8 +127,8 @@ export function wordsToCues(words, limit = Infinity) {
   });
   return cues.map((item, index) => {
     const nextStart = cues[index + 1]?.start ?? Math.max(limit, item.start + 0.1);
-    const readable = item.start + Math.max(MIN_DURATION, item.text.length / MAX_CPS);
-    const end = Math.min(Math.max(item.end, readable), item.start + MAX_DURATION, nextStart);
-    return { start: round(item.start), end: round(end), text: splitLines(item.text) };
+    const readable = item.start + Math.max(format.minDuration, item.text.length / MAX_CPS);
+    const end = Math.min(Math.max(item.end, readable), item.start + format.maxDuration, nextStart);
+    return { start: round(item.start), end: round(end), text: splitLines(item.text, format) };
   });
 }

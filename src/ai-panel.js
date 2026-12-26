@@ -2,6 +2,7 @@
 
 import { speechModel, splitAtSilence, wordsToCues } from './speech.js';
 import { modelsFor, groupSentences, spreadText, swapText } from './translate.js';
+import { fits, fitCues } from './formats.js';
 
 const MODELS_KEY = 'altyazi-studyosu-modeller';
 const SAMPLE_RATE = 16000;
@@ -131,6 +132,7 @@ export function createAiPanel(app) {
     toggle.hidden = !translated && !cues.some((cue) => cue.translated !== undefined);
     toggle.disabled = job !== null;
     toggle.textContent = translated ? 'Özgün metne dön' : 'Çeviriyi göster';
+    app.updateFit();
   }
 
   // value verilmezse çubuk belirsiz durumda döner.
@@ -229,7 +231,7 @@ export function createAiPanel(app) {
   }
 
   // Listedeki altyazıları cümle cümle çevirir.
-  async function translateCues(from, to, isCurrent) {
+  async function translateCues(from, to, format, isCurrent) {
     const sources = app.getCues()
       .map((cue) => ({ id: cue.id, start: cue.start, end: cue.end,
         text: (cue.original ?? cue.text).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(),
@@ -240,14 +242,18 @@ export function createAiPanel(app) {
 
     const onPartial = ({ index, text }) => {
       const group = groups[index];
-      const texts = spreadText(text, group);
+      const texts = spreadText(text, group, format);
+      const done = [];
       group.forEach((source, i) => {
         const cue = app.getCues().find((item) => item.id === source.id);
         // Bu arada silinen ya da elle değiştirilen altyazıya dokunma.
         if (!cue || (cue.original ?? cue.text) !== source.raw) return;
         Object.assign(cue, { original: source.raw, text: texts[i], lang: to, otherLang: from });
         delete cue.translated;
+        done.push(cue);
       });
+      // Çeviri uzayabilir; sınırı aşan cümle yeniden bölünür.
+      if (done.some((cue) => !fits(cue, format))) app.replaceItems(done, fitCues(done, format));
       app.commit();
     };
 
@@ -266,6 +272,7 @@ export function createAiPanel(app) {
     const source = app.getSource();
     const from = speechLang();
     const to = targetLang();
+    const format = app.getFormat();
     if (source instanceof Blob && source.size > MAX_FILE) {
       app.announce('Video 1 GB\'tan büyük. Daha küçük bir dosya seç.');
       return;
@@ -292,7 +299,7 @@ export function createAiPanel(app) {
       let count = 0;
       const onPartial = ({ index, words }) => {
         const { offset, duration } = info[index];
-        const items = wordsToCues(words, duration).map((cue) => ({
+        const items = wordsToCues(words, duration, format).map((cue) => ({
           start: Math.round((cue.start + offset) * 1000) / 1000,
           end: Math.round((cue.end + offset) * 1000) / 1000,
           text: cue.text,
@@ -318,7 +325,7 @@ export function createAiPanel(app) {
       );
       if (!isCurrent()) return;
       if (count === 0) throw new UserError(NO_SPEECH);
-      if (from !== to) await translateCues(from, to, isCurrent);
+      if (from !== to) await translateCues(from, to, format, isCurrent);
       return `Altyazılar hazır. ${CHECK_NOTE}`;
     });
   }
@@ -326,12 +333,13 @@ export function createAiPanel(app) {
   function translate() {
     const from = speechLang();
     const to = targetLang();
+    const format = app.getFormat();
     const translatedBefore = app.getCues().some((cue) => cue.original !== undefined || cue.translated !== undefined);
     if (translatedBefore && !confirm('Var olan çeviri yenisiyle değişecek. Devam edilsin mi?')) return;
 
     start('translate', async (isCurrent) => {
       if (!(await askDownload(translationModels(from, to)))) return 'İndirme başlatılmadı.';
-      await translateCues(from, to, isCurrent);
+      await translateCues(from, to, format, isCurrent);
       return `Çeviri hazır. ${CHECK_NOTE}`;
     });
   }
@@ -347,5 +355,5 @@ export function createAiPanel(app) {
     app.commit();
   });
 
-  return { update, cancel };
+  return { update, cancel, busy: () => job !== null };
 }

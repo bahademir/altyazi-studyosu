@@ -1,11 +1,11 @@
 // Altyazı denetimleri. Her uyarı nasıl düzeltileceğini de söyler.
 
+import { FORMATS } from './formats.js';
+
 export const MAX_CPS = 17;
-export const MAX_LINE_LENGTH = 42;
-export const MAX_LINES = 2;
 
 // previousEnd: daha önce başlayan altyazıların en geç bitişi.
-export function checkCue(cue, previousEnd = 0) {
+export function checkCue(cue, previousEnd = 0, format = FORMATS.wide) {
   const warnings = [];
   const lines = cue.text.replace(/<[^>]*>/g, '').split('\n');
   const length = lines.join('').length;
@@ -18,11 +18,11 @@ export function checkCue(cue, previousEnd = 0) {
     warnings.push(`Çok hızlı okunuyor (saniyede ${Math.ceil(length / duration)} karakter, sınır ${MAX_CPS}). `
       + `Süreyi en az ${needed} saniyeye uzat ya da metni kısalt.`);
   }
-  if (lines.some((line) => line.length > MAX_LINE_LENGTH)) {
-    warnings.push(`Satır ${MAX_LINE_LENGTH} karakterden uzun. Enter ile ikiye böl ya da kısalt.`);
+  if (lines.some((line) => line.length > format.maxLine)) {
+    warnings.push(`Satır ${format.maxLine} karakterden uzun. Enter ile ikiye böl ya da kısalt.`);
   }
-  if (lines.length > MAX_LINES) {
-    warnings.push(`İkiden fazla satır var. Metni ${MAX_LINES} satıra indir ya da yeni bir altyazıya böl.`);
+  if (lines.length > format.maxLines) {
+    warnings.push(`İkiden fazla satır var. Metni ${format.maxLines} satıra indir ya da yeni bir altyazıya böl.`);
   }
   if (cue.start < previousEnd) {
     warnings.push('Önceki altyazıyla çakışıyor. Başlangıcı ileri al ya da öncekinin bitişini geri çek.');
@@ -31,10 +31,10 @@ export function checkCue(cue, previousEnd = 0) {
 }
 
 // Listedeki her altyazı için uyarı dizisi döner. Liste başlangıca göre sıralı olmalı.
-export function checkAll(cues) {
+export function checkAll(cues, format = FORMATS.wide) {
   let previousEnd = 0;
   return cues.map((cue) => {
-    const warnings = checkCue(cue, previousEnd);
+    const warnings = checkCue(cue, previousEnd, format);
     previousEnd = Math.max(previousEnd, cue.end);
     return warnings;
   });

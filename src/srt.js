@@ -69,8 +69,11 @@ function textLines(text) {
   return text.split('\n').filter((line) => line.trim() !== '').join('\n');
 }
 
+// Bazı programlar metni boş blokta takılır.
+const withText = (cues) => cues.filter((cue) => textLines(cue.text) !== '');
+
 export function toSrt(cues) {
-  return cues
+  return withText(cues)
     .map((cue, index) =>
       `${index + 1}\n${formatTime(cue.start)} --> ${formatTime(cue.end)}\n${textLines(cue.text)}\n`)
     .join('\n');
@@ -78,7 +81,7 @@ export function toSrt(cues) {
 
 export function toVtt(cues) {
   const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const blocks = cues.map((cue) =>
+  const blocks = withText(cues).map((cue) =>
     `${formatTime(cue.start, '.')} --> ${formatTime(cue.end, '.')}\n${escape(textLines(cue.text))}\n`);
   return `WEBVTT\n\n${blocks.join('\n')}`;
 }

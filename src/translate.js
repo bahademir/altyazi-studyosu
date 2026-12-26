@@ -1,6 +1,7 @@
 // Çevirinin arayüzden bağımsız kısmı: model seçimi, cümle gruplama ve çeviriyi dağıtma.
 
 import { SENTENCE_END, splitLines } from './speech.js';
+import { FORMATS } from './formats.js';
 
 const MAX_GROUP = 5;
 const MAX_GAP = 1.5;
@@ -34,7 +35,7 @@ export function groupSentences(cues) {
 }
 
 // Gruptaki her altyazıya, özgün metninin uzunluğuyla orantılı sayıda karakterlik kelime verir.
-export function spreadText(translated, group) {
+export function spreadText(translated, group, format = FORMATS.wide) {
   const words = translated.split(/\s+/).filter(Boolean);
   const length = words.join(' ').length;
   const total = group.reduce((sum, cue) => sum + cue.text.length, 0) || 1;
@@ -53,7 +54,7 @@ export function spreadText(translated, group) {
       position += words[used].length + 1;
       used++;
     }
-    return splitLines(words.slice(first, used).join(' '));
+    return splitLines(words.slice(first, used).join(' '), format);
   });
 }
 

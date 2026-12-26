@@ -2,6 +2,8 @@ import { parseSubtitles, toSrt, toVtt, formatTime, parseTime, decodeText } from 
 import { checkAll } from './checks.js';
 import { SAMPLE_CUES, sortCues, findActive, shiftCue, tickStep, parseDraft } from './cues.js';
 import { createAiPanel } from './ai-panel.js';
+import { FORMATS, formatFor, fitCues, previewBox } from './formats.js';
+import { toAfterEffects } from './after-effects.js';
 
 const DRAFT_KEY = 'altyazi-studyosu-taslak';
 const SAMPLE_VIDEO = './ornek.mp4';
@@ -17,7 +19,7 @@ let cues = [];
 let nextId = 1;
 let selectedId = null;
 let activeId = null;
-let deletedCue = null;
+let undoState = null; // silme ya da bölme öncesi liste
 let objectUrl = null;
 let videoName = 'altyazi';
 let videoSource = null; // File ya da örnek videonun adresi; sesini okumak için
@@ -25,6 +27,8 @@ let frame = 0;
 
 const withIds = (items) => sortCues(items.map((cue) => ({ ...cue, id: nextId++ })));
 const findCue = (id) => cues.find((cue) => cue.id === id);
+const formatKey = () => $('#format').value;
+const currentFormat = () => FORMATS[formatKey()];
 
 function announce(message) {
   $('#status').textContent = message;
@@ -121,6 +125,31 @@ function updatePlayback() {
   }
 }
 
+// Yazı, videonun görüntü alanındaki seçili orana göre yerleşir.
+function layoutOverlay() {
+  const player = $('#player');
+  const overlay = $('#overlay');
+  const crop = $('#crop');
+  const { clientWidth: width, clientHeight: height } = player;
+  if (!width || !height) return;
+
+  const format = currentFormat();
+  const videoWidth = video.videoWidth || width;
+  const videoHeight = video.videoHeight || height;
+  const box = previewBox(width, height, videoWidth, videoHeight, format.ratio);
+
+  const fontBase = format.fontBase === 'width' ? box.width : box.height;
+  const bottom = height - box.top - box.height + box.height * format.bottomShare;
+  overlay.style.fontSize = `${fontBase * format.fontShare}px`;
+  overlay.style.bottom = `${Math.max(76, bottom)}px`; // video denetimlerinin üstünde kalsın
+  overlay.style.left = `${box.left + box.width * 0.085}px`;
+  overlay.style.width = `${box.width * 0.83}px`;
+
+  // Videonun oranı farklıysa kesit sınırı gösterilir.
+  crop.hidden = Math.abs(videoWidth / videoHeight / format.ratio - 1) < 0.01;
+  for (const key of ['left', 'top', 'width', 'height']) crop.style[key] = `${box[key]}px`;
+}
+
 function markRows() {
   for (const [id, row] of rows) {
     row.classList.toggle('active', id === activeId);
@@ -132,7 +161,7 @@ function markRows() {
 }
 
 function updateWarnings() {
-  const all = checkAll(cues);
+  const all = checkAll(cues, currentFormat());
   cues.forEach((cue, index) => {
     const items = all[index].map((message) => {
       const item = document.createElement('li');
@@ -214,12 +243,42 @@ function render() {
   $('#empty-list').hidden = !empty;
   $('#download-srt').disabled = empty;
   $('#download-vtt').disabled = empty;
+  $('#download-ae').disabled = empty;
   ai.update();
   updatePlayback();
   markRows();
 }
 
+function updateFit() {
+  const fitted = fitCues(cues, currentFormat());
+  const changes = fitted.length !== cues.length || fitted.some((cue, index) => cue !== cues[index]);
+  $('#fit').disabled = ai.busy() || !changes;
+}
+
+// Geri al yalnız hemen sonrasında geçerli; yeni düzenlemenin üstüne eski liste gelmesin.
+function dropUndo() {
+  undoState = null;
+  $('#undo').hidden = true;
+}
+
+function keepUndo(state) {
+  undoState = state;
+  $('#undo').hidden = false;
+  $('#undo').focus();
+}
+
+const snapshot = () => ({ cues: cues.map((cue) => ({ ...cue })), selectedId });
+
+// Listedeki items yerine replacements konur; yeni altyazılar numara alır.
+function replaceItems(items, replacements) {
+  const removed = new Set(items);
+  cues = cues.filter((cue) => !removed.has(cue))
+    .concat(replacements.map((cue) => (cue.id ? cue : { ...cue, id: nextId++ })));
+  if (!findCue(selectedId)) selectedId = null;
+}
+
 function commit() {
+  dropUndo();
   cues = sortCues(cues);
   render();
   saveDraft();
@@ -256,23 +315,27 @@ function setToNow(edge, id = selectedId ?? activeId) {
 }
 
 function deleteCue(id) {
-  deletedCue = findCue(id);
-  cues = cues.filter((cue) => cue !== deletedCue);
+  const before = snapshot();
+  cues = cues.filter((cue) => cue.id !== id);
   if (selectedId === id) selectedId = null;
   commit();
-  $('#undo').hidden = false;
-  $('#undo').focus();
+  keepUndo(before);
   announce('Altyazı silindi.');
 }
 
-function undoDelete() {
-  if (!deletedCue) return;
-  cues.push(deletedCue);
-  selectedId = deletedCue.id;
-  deletedCue = null;
-  $('#undo').hidden = true;
+function fitToFormat() {
+  const before = snapshot();
+  replaceItems(cues, fitCues(cues, currentFormat()));
   commit();
-  announce('Altyazı geri alındı.');
+  keepUndo(before);
+  announce(`Altyazılar ${currentFormat().label} biçimine göre bölündü.`);
+}
+
+function undo() {
+  if (!undoState) return;
+  ({ cues, selectedId } = undoState);
+  commit();
+  announce('Geri alındı.');
 }
 
 // Var olan liste sorulmadan silinmesin.
@@ -290,8 +353,6 @@ function replaceCues(items) {
 function loadCues(items) {
   cues = withIds(items);
   selectedId = null;
-  deletedCue = null;
-  $('#undo').hidden = true;
   list.scrollTop = 0;
   commit();
 }
@@ -350,9 +411,21 @@ $('#sample').addEventListener('click', () => {
   replaceCues(SAMPLE_CUES);
 });
 $('#add').addEventListener('click', addCue);
-$('#undo').addEventListener('click', undoDelete);
+$('#undo').addEventListener('click', undo);
+$('#fit').addEventListener('click', fitToFormat);
 $('#download-srt').addEventListener('click', () => download(toSrt(cues), 'srt'));
 $('#download-vtt').addEventListener('click', () => download(toVtt(cues), 'vtt'));
+$('#download-ae').addEventListener('click',
+  () => download(toAfterEffects(cues, formatKey()), 'after-effects.jsx'));
+
+function showFormat() {
+  updateWarnings();
+  updateFit();
+  layoutOverlay();
+}
+
+$('#format').addEventListener('change', showFormat);
+new ResizeObserver(layoutOverlay).observe($('#player'));
 
 // Olaylar: altyazı listesi
 
@@ -379,6 +452,7 @@ list.addEventListener('input', (event) => {
   if (!event.target.matches('.text')) return;
   const cue = findCue(Number(event.target.closest('.cue').dataset.id));
   cue.text = event.target.value;
+  dropUndo();
   updateWarnings();
   renderTimeline();
   updatePlayback();
@@ -475,6 +549,10 @@ video.addEventListener('play', () => {
 });
 for (const name of ['pause', 'seeked', 'timeupdate']) video.addEventListener(name, updatePlayback);
 video.addEventListener('loadedmetadata', () => {
+  if (video.videoWidth) $('#format').value = formatFor(video.videoWidth, video.videoHeight);
+  // Telefonda dikey video için oynatıcı uzar, yoksa önizleme yazısı okunmaz.
+  $('#player').classList.toggle('tall', video.videoHeight > video.videoWidth);
+  showFormat();
   renderTimeline();
   markRows();
   updatePlayback();
@@ -523,6 +601,9 @@ const ai = createAiPanel({
   },
   commit,
   announce,
+  getFormat: currentFormat,
+  replaceItems,
+  updateFit,
 });
 
 cues = withIds(loadDraft());

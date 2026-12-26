@@ -1,3 +1,4 @@
+import { FORMATS } from '../src/formats.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { splitAtSilence, wordsToCues } from '../src/speech.js';
@@ -69,4 +70,14 @@ test('null zaman, boş girdi ve çok uzun kelime', () => {
   assert.ok(cues.every((cue) => Number.isFinite(cue.start) && cue.end > cue.start && cue.end <= 10));
   const long = wordsToCues([word('a'.repeat(100), 0, 1), word('b'.repeat(100), 1, 2)]);
   assert.equal(long.length, 2);
+});
+
+test('cümlenin son kelimesi tek başına altyazı olmaz', () => {
+  const texts = "And I'm looking for just 5 serious people that want to join my one on one coaching program.".split(' ');
+  const words = texts.map((text, i) => ({ text: ` ${text}`, timestamp: [i * 0.2, i * 0.2 + 0.2] }));
+  for (const format of [FORMATS.wide, FORMATS.tall]) {
+    const cues = wordsToCues(words, 10, format);
+    assert.ok(cues.every((cue) => cue.text.split(/\s/).length > 1));
+    assert.equal(cues.map((cue) => cue.text).join(' ').replace(/\s+/g, ' '), texts.join(' '));
+  }
 });

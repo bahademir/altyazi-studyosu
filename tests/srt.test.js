@@ -62,3 +62,9 @@ test('UTF-8 olmayan dosya Windows-1254 olarak okunur', () => {
   assert.equal(decodeText(new TextEncoder().encode('şğı')), 'şğı');
   assert.equal(decodeText(new Uint8Array([0xfe, 0xf0, 0xfd])), 'şğı');
 });
+
+test('boş altyazı atlanır, numaralar kesintisiz kalır', () => {
+  const items = [{ start: 0, end: 1, text: 'a' }, { start: 1, end: 2, text: ' \n' }, { start: 2, end: 3, text: 'b' }];
+  assert.equal(toSrt(items), '1\n00:00:00,000 --> 00:00:01,000\na\n\n2\n00:00:02,000 --> 00:00:03,000\nb\n');
+  assert.equal(toVtt(items).match(/-->/g).length, 2);
+});

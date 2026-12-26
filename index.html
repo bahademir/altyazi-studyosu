@@ -20,6 +20,7 @@
       <button type="button" data-open="#subtitle-input">SRT / VTT içe aktar</button>
       <button type="button" id="download-srt">SRT indir</button>
       <button type="button" id="download-vtt">VTT indir</button>
+      <button type="button" id="download-ae">After Effects indir</button>
     </div>
     <input type="file" id="video-input" accept="video/*" hidden>
     <input type="file" id="subtitle-input" accept=".srt,.vtt" hidden>
@@ -37,6 +38,7 @@
       </div>
       <div id="player" hidden>
         <video id="video" controls controlslist="nofullscreen" playsinline preload="metadata"></video>
+        <div id="crop" aria-hidden="true" hidden></div>
         <div id="overlay" dir="auto"></div>
       </div>
       <details class="shortcuts">
@@ -50,14 +52,30 @@
           <div><dt><kbd>Esc</kbd></dt><dd>yazı alanından çık</dd></div>
         </dl>
       </details>
+      <details class="shortcuts export">
+        <summary>Kurgu programına aktarma</summary>
+        <ul>
+          <li>CapCut (masaüstü): Captions (Altyazılar) bölümünde "Add captions", "Import file" ile SRT dosyasını seç. Telefon uygulaması SRT almıyor.</li>
+          <li>DaVinci Resolve: File, Import, Subtitle ile SRT dosyasını al, sonra zaman çizelgesine sürükle. Ücretsiz sürümde de çalışır.</li>
+          <li>After Effects: SRT açmaz. "After Effects indir" ile .jsx dosyasını al, kompozisyonunu aç, File, Scripts, Run Script File ile çalıştır.</li>
+        </ul>
+        <p>SRT yazı tipi ve boyutu taşımaz; boyutu programda bir kez ayarla. Satırlar seçtiğin biçime göre bölünmüş gelir.</p>
+      </details>
     </section>
 
     <section class="panel" aria-labelledby="list-title">
       <div class="panel-head">
         <h2 id="list-title">Altyazılar</h2>
-        <button type="button" id="undo" hidden>Silmeyi geri al</button>
+        <button type="button" id="undo" hidden>Geri al</button>
         <button type="button" id="toggle-text" hidden></button>
         <button type="button" class="primary" id="add">Altyazı ekle</button>
+      </div>
+      <div class="format-row">
+        <select id="format" aria-label="Video biçimi">
+          <option value="wide">Yatay 16:9</option>
+          <option value="tall">Dikey 9:16</option>
+        </select>
+        <button type="button" id="fit" disabled>Altyazıları biçime göre böl</button>
       </div>
       <details id="ai" class="ai" open>
         <summary>Otomatik altyazı</summary>
